@@ -5,8 +5,7 @@
 
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { Calendar, Search, GraduationCap, AlertCircle, CheckCircle2, ShieldCheck, Users, Bug } from "lucide-react";
-import { testApi, testCheck } from "./api-debug";
+import { Calendar, Search, GraduationCap, AlertCircle, CheckCircle2, ShieldCheck, Users } from "lucide-react";
 
 interface StudentResult {
   success: boolean;
@@ -323,24 +322,8 @@ export default function App() {
               </div>
             </div>
             
-            <div className="flex items-center gap-4">
-              <button 
-                onClick={async () => {
-                  console.log("Testing API...");
-                  const health = await testApi();
-                  console.log("Health:", health);
-                  const check = await testCheck();
-                  console.log("Check:", check);
-                  alert(`Health: ${JSON.stringify(health)}\nCheck: ${JSON.stringify(check)}`);
-                }}
-                className="opacity-10 hover:opacity-100 transition-opacity p-2 text-slate-400 hover:text-blue-500"
-                title="Debug API"
-              >
-                <Bug size={16} />
-              </button>
-              <div className="flex items-center gap-2 opacity-30 grayscale hover:grayscale-0 transition-all">
-                 <span className="text-[10px] font-black tracking-tighter text-slate-900">DIGITAL EDUCATION 2026</span>
-              </div>
+            <div className="flex items-center gap-2 opacity-30 grayscale hover:grayscale-0 transition-all">
+               <span className="text-[10px] font-black tracking-tighter text-slate-900">DIGITAL EDUCATION 2026</span>
             </div>
           </div>
         </div>

@@ -45,67 +45,25 @@ async function startServer() {
     next();
   });
 
-  const filesToEnsure = ["3s1", "3s2"];
-  const possibleExtensions = [".xlsx", ".xls", ".csv", ".xlsm"];
-  
-  log("Ensuring Excel files exist...");
-  filesToEnsure.forEach(fileId => {
-    // Check if any version of the file exists
-    const exists = possibleExtensions.some(ext => fs.existsSync(path.join(__dirname, `${fileId}${ext}`)));
-    
-    if (!exists) {
-      log(`Creating mock ${fileId}.xlsx...`);
-      const p = path.join(__dirname, `${fileId}.xlsx`);
-      try {
-        const data = [
-          ["اللقب", "الاسم", "تاريخ الميلاد", "الاختبار /20"],
-          ["العواجي", "إكرام", "2007-08-04", 16.5],
-          ["براوي", "فاطمة الزهراء", "2008-11-14", 14.2],
-        ];
-        const wb = safeXLSX.utils.book_new();
-        const ws = safeXLSX.utils.aoa_to_sheet(data);
-        safeXLSX.utils.book_append_sheet(wb, ws, "Students");
-        safeXLSX.writeFile(wb, p);
-        log(`Created mock ${fileId}.xlsx`);
-      } catch (err) {
-        log(`Failed to create ${fileId}.xlsx: ${err}`);
-      }
-    } else {
-      log(`File for ${fileId} already exists, skipping mock creation.`);
-    }
+  // Direct API routes instead of using a Router to be safer
+  app.get("/api/test", (req, res) => {
+    log("Test route called");
+    res.send("API IS REACHABLE");
   });
 
-  log("Defining API routes...");
-  
-  // API Router to keep things organized and ensures it catches /api prefix
-  const apiRouter = express.Router();
-
-  apiRouter.get("/health", (req, res) => {
+  app.get("/api/health", (req, res) => {
+    log("Health check called");
     res.json({ 
       status: "ok", 
       time: new Date().toISOString(),
-      baseDir: __dirname,
-      recentLogs: logs
+      recentLogs: logs,
+      env: process.env.NODE_ENV
     });
   });
 
-  apiRouter.get("/debug-info", (req, res) => {
-    res.json({
-      env: process.env.NODE_ENV,
-      cwd: process.cwd(),
-      dirname: __dirname,
-      files: fs.readdirSync(__dirname)
-    });
-  });
-
-  apiRouter.all("/check", (req, res) => {
-    log(`${req.method} /api/check received with body: ${JSON.stringify(req.body)}`);
+  app.post("/api/check", (req, res) => {
+    log(`POST /api/check received with body: ${JSON.stringify(req.body)}`);
     
-    if (req.method !== "POST") {
-      log(`Rejected non-POST request: ${req.method}`);
-      return res.status(405).json({ error: "Method Not Allowed. Use POST." });
-    }
-
     const { dateNaissance, fileId } = req.body;
 
     if (!dateNaissance || !fileId) {
@@ -120,23 +78,30 @@ async function startServer() {
       const p = path.join(__dirname, `${fileId}${ext}`);
       if (fs.existsSync(p)) {
         currentExcelPath = p;
+        log(`Found Excel file at: ${p}`);
         break;
       }
     }
 
     if (!currentExcelPath) {
+      log(`Excel file not found for fileId: ${fileId} in ${__dirname}`);
       return res.status(404).json({ error: `ملف القسم غير موجود: ${fileId}` });
     }
 
     try {
+      log(`Reading file: ${currentExcelPath}`);
       const workbook = safeXLSX.readFile(currentExcelPath, { cellDates: false });
       const sheetName = workbook.SheetNames[0];
       const sheet = workbook.Sheets[sheetName];
       const students = safeXLSX.utils.sheet_to_json(sheet, { defval: "" }) as any[];
 
+      log(`Read ${students.length} students from file`);
+
       if (students.length === 0) {
         return res.json({ success: false, error: "الملف فارغ" });
       }
+
+      const searchDate = String(dateNaissance).trim();
 
       const student = students.find(s => {
         const keys = Object.keys(s);
@@ -160,10 +125,11 @@ async function startServer() {
             }
           }
         }
-        return dateStr === dateNaissance;
+        return dateStr === searchDate;
       });
 
       if (student) {
+        log(`Found student for date: ${searchDate}`);
         const keys = Object.keys(student);
         const surnameKey = keys.find(k => k.includes("اللقب") || k.toLowerCase().includes("surname") || k.toLowerCase().includes("nom"));
         const firstNameKey = keys.find(k => (k.includes("الاسم") || k.toLowerCase().includes("first name")) && !k.includes("تاريخ"));
@@ -203,27 +169,47 @@ async function startServer() {
           message: randomMessage
         });
       } else {
+        log(`No student found for date: ${searchDate}`);
         return res.json({
           success: false,
           error: "لم يتم العثور على بياناتك في هذا القسم"
         });
       }
     } catch (error) {
-      console.error("Error reading Excel:", error);
+      log(`Error reading Excel: ${error}`);
       return res.status(500).json({ error: "خطأ في قراءة ملف البيانات" });
     }
   });
 
-  apiRouter.all("*", (req, res) => {
-    log(`Unmatched API call caught by catch-all: ${req.method} ${req.url}`);
-    res.status(404).json({ 
-      error: `المسار غير موجود على الخادم: ${req.url}`,
-      method: req.method,
-      url: req.url
-    });
+  const filesToEnsure = ["3s1", "3s2"];
+  const possibleExtensions = [".xlsx", ".xls", ".csv", ".xlsm"];
+  
+  log("Ensuring Excel files exist...");
+  filesToEnsure.forEach(fileId => {
+    // Check if any version of the file exists
+    const exists = possibleExtensions.some(ext => fs.existsSync(path.join(__dirname, `${fileId}${ext}`)));
+    
+    if (!exists) {
+      log(`Creating mock ${fileId}.xlsx...`);
+      const p = path.join(__dirname, `${fileId}.xlsx`);
+      try {
+        const data = [
+          ["اللقب", "الاسم", "تاريخ الميلاد", "الاختبار /20"],
+          ["العواجي", "إكرام", "2007-08-04", 16.5],
+          ["براوي", "فاطمة الزهراء", "2008-11-14", 14.2],
+        ];
+        const wb = safeXLSX.utils.book_new();
+        const ws = safeXLSX.utils.aoa_to_sheet(data);
+        safeXLSX.utils.book_append_sheet(wb, ws, "Students");
+        safeXLSX.writeFile(wb, p);
+        log(`Created mock ${fileId}.xlsx`);
+      } catch (err) {
+        log(`Failed to create ${fileId}.xlsx: ${err}`);
+      }
+    } else {
+      log(`File for ${fileId} already exists, skipping mock creation.`);
+    }
   });
-
-  app.use("/api", apiRouter);
 
   log("Setting up Vite integration...");
   
