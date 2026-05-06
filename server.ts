@@ -45,27 +45,6 @@ async function startServer() {
     next();
   });
 
-  // Health check
-  app.get("/api/health", (req, res) => {
-    res.json({ 
-      status: "ok", 
-      time: new Date().toISOString(),
-      baseDir: __dirname,
-      routes: app._router.stack.filter((r: any) => r.route).map((r: any) => r.route.path),
-      recentLogs: logs
-    });
-  });
-
-  app.get("/api/debug-info", (req, res) => {
-    res.json({
-      env: process.env.NODE_ENV,
-      cwd: process.cwd(),
-      dirname: __dirname,
-      files: fs.readdirSync(__dirname),
-      rootFiles: fs.readdirSync(process.cwd())
-    });
-  });
-
   const filesToEnsure = ["3s1", "3s2"];
   const possibleExtensions = [".xlsx", ".xls", ".csv", ".xlsm"];
   
@@ -97,7 +76,29 @@ async function startServer() {
   });
 
   log("Defining API routes...");
-  app.all("/api/check", (req, res) => {
+  
+  // API Router to keep things organized and ensures it catches /api prefix
+  const apiRouter = express.Router();
+
+  apiRouter.get("/health", (req, res) => {
+    res.json({ 
+      status: "ok", 
+      time: new Date().toISOString(),
+      baseDir: __dirname,
+      recentLogs: logs
+    });
+  });
+
+  apiRouter.get("/debug-info", (req, res) => {
+    res.json({
+      env: process.env.NODE_ENV,
+      cwd: process.cwd(),
+      dirname: __dirname,
+      files: fs.readdirSync(__dirname)
+    });
+  });
+
+  apiRouter.all("/check", (req, res) => {
     log(`${req.method} /api/check received with body: ${JSON.stringify(req.body)}`);
     
     if (req.method !== "POST") {
@@ -128,22 +129,15 @@ async function startServer() {
     }
 
     try {
-      // Read with cellDates: false to get formatted strings or handle numbers
       const workbook = safeXLSX.readFile(currentExcelPath, { cellDates: false });
       const sheetName = workbook.SheetNames[0];
       const sheet = workbook.Sheets[sheetName];
-      
-      // Convert to JSON with headers
       const students = safeXLSX.utils.sheet_to_json(sheet, { defval: "" }) as any[];
 
       if (students.length === 0) {
         return res.json({ success: false, error: "الملف فارغ" });
       }
 
-      // Find the student by birth date
-      // We'll be flexible with column names (DateNaissance, date, تاريخ الميلاد, etc.)
-      console.log(`Checking ${currentExcelPath} for student with date: ${dateNaissance}`);
-      
       const student = students.find(s => {
         const keys = Object.keys(s);
         const dateKey = keys.find(k => k.toLowerCase().includes("date") || k.includes("تاريخ"));
@@ -152,33 +146,25 @@ async function startServer() {
         let val = s[dateKey];
         let dateStr = "";
 
-        // Handle Excel numeric date (e.g. 39583)
         if (typeof val === 'number') {
-          // Convert Excel serial date to YYYY-MM-DD
           const date = new Date(Math.round((val - 25569) * 86400 * 1000));
           dateStr = date.toISOString().split('T')[0];
         } else {
           dateStr = String(val).trim();
-          // Basic normalizing if it's DD/MM/YYYY to YYYY-MM-DD
           if (dateStr.includes("/")) {
             const parts = dateStr.split("/");
-            if (parts[0].length === 4) { // YYYY/MM/DD
+            if (parts[0].length === 4) {
                 dateStr = `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
-            } else { // DD/MM/YYYY
+            } else {
                 dateStr = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
             }
           }
         }
-        
-        // Match either YYYY-MM-DD or DD/MM/YYYY or whatever format
-        // The input dateNaissance is YYYY-MM-DD from the HTML input type="date"
         return dateStr === dateNaissance;
       });
 
       if (student) {
-        // Try to find Name and Note columns flexibly
         const keys = Object.keys(student);
-        
         const surnameKey = keys.find(k => k.includes("اللقب") || k.toLowerCase().includes("surname") || k.toLowerCase().includes("nom"));
         const firstNameKey = keys.find(k => (k.includes("الاسم") || k.toLowerCase().includes("first name")) && !k.includes("تاريخ"));
         
@@ -191,9 +177,6 @@ async function startServer() {
         }
 
         const noteKey = keys.find(k => k.includes("الاختبار") || k.toLowerCase().includes("note") || k.includes("علامة") || k.includes("معدل")) || keys[2];
-
-        console.log(`Found student! Name: ${fullName}, Note Key: ${noteKey}`);
-
         const score = parseFloat(student[noteKey]) || 0;
         
         const lowScoreMessages = [
@@ -220,7 +203,6 @@ async function startServer() {
           message: randomMessage
         });
       } else {
-        console.log(`No student found for date: ${dateNaissance}`);
         return res.json({
           success: false,
           error: "لم يتم العثور على بياناتك في هذا القسم"
@@ -232,7 +214,7 @@ async function startServer() {
     }
   });
 
-  app.all("/api/*", (req, res) => {
+  apiRouter.all("*", (req, res) => {
     log(`Unmatched API call caught by catch-all: ${req.method} ${req.url}`);
     res.status(404).json({ 
       error: `المسار غير موجود على الخادم: ${req.url}`,
@@ -240,6 +222,8 @@ async function startServer() {
       url: req.url
     });
   });
+
+  app.use("/api", apiRouter);
 
   log("Setting up Vite integration...");
   
