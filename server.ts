@@ -7,8 +7,13 @@ import { createRequire } from "module";
 
 import * as XLSX from "xlsx";
 
+const logs: string[] = [];
 const log = (msg: string) => {
-  console.log(`[${new Date().toISOString()}] ${msg}`);
+  const timestamp = new Date().toISOString();
+  const entry = `[${timestamp}] ${msg}`;
+  logs.push(entry);
+  if (logs.length > 50) logs.shift();
+  console.log(entry);
 };
 
 log("Server script loading (ESM)...");
@@ -36,13 +41,29 @@ async function startServer() {
   
   // Log all requests
   app.use((req, res, next) => {
-    log(`${req.method} ${req.url}`);
+    log(`[REQUEST] ${req.method} ${req.path} (Original URL: ${req.url})`);
     next();
   });
 
   // Health check
   app.get("/api/health", (req, res) => {
-    res.json({ status: "ok" });
+    res.json({ 
+      status: "ok", 
+      time: new Date().toISOString(),
+      baseDir: __dirname,
+      routes: app._router.stack.filter((r: any) => r.route).map((r: any) => r.route.path),
+      recentLogs: logs
+    });
+  });
+
+  app.get("/api/debug-info", (req, res) => {
+    res.json({
+      env: process.env.NODE_ENV,
+      cwd: process.cwd(),
+      dirname: __dirname,
+      files: fs.readdirSync(__dirname),
+      rootFiles: fs.readdirSync(process.cwd())
+    });
   });
 
   const filesToEnsure = ["3s1", "3s2"];
