@@ -5,21 +5,23 @@ import fs from "fs";
 import { fileURLToPath } from "url";
 import { createRequire } from "module";
 
-const require = createRequire(import.meta.url);
-const XLSX = require("xlsx");
+import * as XLSX from "xlsx";
 
-// In some environments, set_fs is needed, in others it's not.
-if (typeof XLSX.set_fs === 'function') {
-  XLSX.set_fs(fs);
-}
+const log = (msg: string) => {
+  console.log(`[${new Date().toISOString()}] ${msg}`);
+};
+
+log("Server script loading (ESM)...");
 
 function getSafeXLSX() {
   if (XLSX.readFile) return XLSX;
+  // @ts-ignore
   if (XLSX.default && XLSX.default.readFile) return XLSX.default;
   return XLSX;
 }
 
 const safeXLSX = getSafeXLSX();
+log("XLSX library prepared");
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,42 +32,29 @@ async function startServer() {
 
   app.use(express.json());
   
+  log("startServer() called");
+  
   // Log all requests
   app.use((req, res, next) => {
-    console.log(`${req.method} ${req.url}`);
+    log(`${req.method} ${req.url}`);
     next();
   });
 
   // Health check
   app.get("/api/health", (req, res) => {
-    res.json({ 
-      status: "ok", 
-      time: new Date().toISOString(),
-      dirname: __dirname,
-      cwd: process.cwd(),
-      files: fs.readdirSync(__dirname)
-    });
-  });
-
-  app.get("/api/routes", (req, res) => {
-    const routes = app._router.stack
-      .filter((r: any) => r.route)
-      .map((r: any) => ({
-        path: r.route.path,
-        methods: Object.keys(r.route.methods)
-      }));
-    res.json(routes);
+    res.json({ status: "ok" });
   });
 
   const filesToEnsure = ["3s1", "3s2"];
   const possibleExtensions = [".xlsx", ".xls", ".csv", ".xlsm"];
   
-  console.log("Ensuring Excel files exist...");
+  log("Ensuring Excel files exist...");
   filesToEnsure.forEach(fileId => {
     // Check if any version of the file exists
     const exists = possibleExtensions.some(ext => fs.existsSync(path.join(__dirname, `${fileId}${ext}`)));
     
     if (!exists) {
+      log(`Creating mock ${fileId}.xlsx...`);
       const p = path.join(__dirname, `${fileId}.xlsx`);
       try {
         const data = [
@@ -77,27 +66,28 @@ async function startServer() {
         const ws = safeXLSX.utils.aoa_to_sheet(data);
         safeXLSX.utils.book_append_sheet(wb, ws, "Students");
         safeXLSX.writeFile(wb, p);
-        console.log(`Created mock ${fileId}.xlsx`);
+        log(`Created mock ${fileId}.xlsx`);
       } catch (err) {
-        console.error(`Failed to create ${fileId}.xlsx:`, err);
+        log(`Failed to create ${fileId}.xlsx: ${err}`);
       }
     } else {
-      console.log(`File for ${fileId} already exists, skipping mock creation.`);
+      log(`File for ${fileId} already exists, skipping mock creation.`);
     }
   });
 
-  // API Routes
+  log("Defining API routes...");
   app.all("/api/check", (req, res) => {
-    console.log(`${req.method} /api/check received:`, req.body);
+    log(`${req.method} /api/check received with body: ${JSON.stringify(req.body)}`);
     
     if (req.method !== "POST") {
+      log(`Rejected non-POST request: ${req.method}`);
       return res.status(405).json({ error: "Method Not Allowed. Use POST." });
     }
 
     const { dateNaissance, fileId } = req.body;
 
     if (!dateNaissance || !fileId) {
-      console.log("Missing data in request");
+      log("Missing data in request: " + JSON.stringify(req.body));
       return res.status(400).json({ error: "البيانات ناقصة" });
     }
 
@@ -113,10 +103,7 @@ async function startServer() {
     }
 
     if (!currentExcelPath) {
-      console.log(`Excel file not found for fileId: ${fileId}. Searched in ${__dirname}`);
-      return res.status(404).json({ 
-        error: `ملف القسم غير موجود: ${fileId}. (تم البحث في ${__dirname})` 
-      });
+      return res.status(404).json({ error: `ملف القسم غير موجود: ${fileId}` });
     }
 
     try {
@@ -225,7 +212,7 @@ async function startServer() {
   });
 
   app.all("/api/*", (req, res) => {
-    console.log(`Unmatched API call: ${req.method} ${req.url}`);
+    log(`Unmatched API call caught by catch-all: ${req.method} ${req.url}`);
     res.status(404).json({ 
       error: `المسار غير موجود على الخادم: ${req.url}`,
       method: req.method,
@@ -233,36 +220,42 @@ async function startServer() {
     });
   });
 
+  log("Setting up Vite integration...");
+  
   // Vite integration
-  if (process.env.NODE_ENV !== "production") {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: "spa",
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.join(__dirname, "dist");
-    app.use(express.static(distPath));
-    app.get("*", (req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
-    });
+  try {
+    if (process.env.NODE_ENV !== "production") {
+      log("Initializing Vite dev server...");
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: "spa",
+      });
+      app.use(vite.middlewares);
+      log("Vite dev middleware active");
+    } else {
+      log("Production mode: serving static files from /dist");
+      const distPath = path.join(__dirname, "dist");
+      app.use(express.static(distPath));
+      app.get("*", (req, res) => {
+        res.sendFile(path.join(distPath, "index.html"));
+      });
+    }
+  } catch (e) {
+    log(`Vite setup failed: ${e}`);
   }
 
   // Global Error Handler
   app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
-    console.error("Unhandled Error:", err);
+    log(`Unhandled Error: ${err}`);
     res.status(500).json({ error: "خطأ داخلي في الخادم" });
   });
 
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Server running on http://localhost:${PORT}`);
-    console.log("Current __dirname:", __dirname);
-    try {
-      console.log("Files in __dirname:", fs.readdirSync(__dirname));
-    } catch (e) {
-      console.error("Failed to read __dirname", e);
-    }
+    log(`Server running on http://localhost:${PORT}`);
   });
 }
 
-startServer();
+log("Calling startServer()...");
+startServer().catch(err => {
+  log(`startServer() failed: ${err}`);
+});

@@ -47,25 +47,15 @@ export default function App() {
       });
 
       if (!response.ok) {
-        console.error("Server returned status:", response.status);
         let errorMsg = `خطأ من الخادم (Status: ${response.status})`;
-        try {
-          const contentType = response.headers.get("content-type");
-          if (contentType && contentType.includes("application/json")) {
-            const errData = await response.json();
-            if (errData.error) {
-              errorMsg = errData.error;
-            } else {
-              errorMsg = `خطأ غير معروف (Status: ${response.status}): ${JSON.stringify(errData)}`;
-            }
-          } else {
-            const errorText = await response.text();
-            console.error("Error body:", errorText);
-            errorMsg = `خطأ في الاتصال (Status: ${response.status}). استجابة غير صالحة من الخادم. محتوى الاستجابة: ${errorText.substring(0, 100)}...`;
-          }
-        } catch (e) {
-          console.error("Could not parse error response", e);
-          errorMsg = `خطأ في تحليل استجابة الخادم (Status: ${response.status})`;
+        const contentType = response.headers.get("content-type");
+        if (contentType && contentType.includes("application/json")) {
+           const errData = await response.json();
+           errorMsg = errData.error || errorMsg;
+        } else {
+           const errorText = await response.text();
+           errorMsg = `خطأ في الاتصال: استجابة غير صالحة من الخادم (${response.status})`;
+           console.error("Server error text:", errorText);
         }
         throw new Error(errorMsg);
       }
